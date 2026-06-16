@@ -1,0 +1,4 @@
+# Library for SSH connections to network devices (Phase 2)
+netmiko==4.4.0
+# Library for parsing and structuring unstructured text data
+textfsm==1.1.3
