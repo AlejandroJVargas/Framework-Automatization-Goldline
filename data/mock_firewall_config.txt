@@ -1,0 +1,24 @@
+! Cisco Firewall Mock Configuration for Auditing
+! Device Name: FW-PROD-CORE-01
+
+! Management Configuration
+management-access inside
+no ssh version 1
+ssh version 2
+ip address 192.168.1.1 255.255.255.0 inside
+
+! Access Control Lists (ACLs)
+! Format: access-list <name> line <num> extended <action> <protocol> <source> <destination> eq <port> log description <text> [owner: <team>] [expire: <date>]
+
+access-list OUTBOUND line 1 extended permit tcp any any eq 443 log description Allow_HTTPS owner sec-ops expire 2027-12-31
+access-list OUTBOUND line 2 extended permit tcp any any eq 80 log description Allow_HTTP_Legacy owner dev-team expire 2026-09-01
+access-list OUTBOUND line 3 extended permit tcp any any eq 23 log description Telnet_Access_Unsafe owner legacy-team expire 2026-07-01
+access-list OUTBOUND line 4 extended permit udp 10.0.0.0 255.255.255.0 any eq 53 log description Allow_DNS owner net-ops expire 2027-01-01
+
+access-list INBOUND line 1 extended permit tcp any 192.168.1.50 eq 22 log description SSH_Management owner sec-ops expire 2027-01-01
+access-list INBOUND line 2 extended permit tcp any any eq 445 log description CRITICAL_ERROR_SMB_OPEN owner unknown expire 2026-06-01
+access-list INBOUND line 3 extended permit tcp any 192.168.1.100 eq 8080 log description Rule_Without_Owner_Or_Expire
+
+! Implicit Deny at the end of the lists
+access-list OUTBOUND line 5 extended deny ip any any
+access-list INBOUND line 4 extended deny ip any any
