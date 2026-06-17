@@ -1,5 +1,5 @@
 import re  # Import the Regular Expressions library to search and match patterns in text
-import os # Import the OS library to handle operating system paths dynamically
+import os  # Import the OS library to handle operating system paths dynamically
 
 # Define the list of strictly banned ports based on our Phase 1 Golden Line Policy
 # Port 21: FTP, Port 23: Telnet, Port 80: HTTP, Port 445: SMB
@@ -13,6 +13,76 @@ def load_configuration(file_path):
     with open(file_path, 'r', encoding='utf-8') as file:
         # Read all lines and return them as a list of strings
         return file.readlines()
+
+def parse_acl_rules(config_lines):
+    """
+    Converts unstructured ACL text lines into structured Python dictionaries.
+    This allows us to perform complex logical comparisons between rules.
+    """
+    structured_rules = []
+    
+    # RegEx pattern to extract key components of a Cisco extended ACL rule
+    # It captures: action, protocol, source, destination, and port
+    acl_pattern = re.compile(
+        r"access-list\s+(?P<acl_name>\S+)\s+line\s+(?P<line_num>\d+)\s+extended\s+"
+        r"(?P<action>permit|deny)\s+(?P<protocol>\S+)\s+(?P<source>\S+)\s+"
+        r"(?P<destination>\S+)(?:\s+eq\s+(?P<port>\d+))?"
+    )
+
+    for line in config_lines:
+        clean_line = line.strip()
+        match = acl_pattern.search(clean_line)
+        
+        # If the line matches our firewall rule structure, extract the data
+        if match:
+            rule_data = match.groupdict()
+            # If no specific port is defined (e.g., 'permit ip any any'), default to "any"
+            if not rule_data["port"]:
+                rule_data["port"] = "any"
+            
+            # Store the original line text for logging and debugging purposes
+            rule_data["original_text"] = clean_line
+            # Append the structured dictionary to our list of rules
+            structured_rules.append(rule_data)
+            
+    return structured_rules
+
+def detect_shadow_rules(structured_rules):
+    """
+    ALGORITHM: Detects if a rule placed higher in the ACL (top) completely 
+    shadows or overrides a rule placed lower (bottom), making it useless.
+    """
+    print("\n==================================================")
+    print("        RUNNING SHADOW RULE DETECTION ENGINE      ")
+    print("==================================================\n")
+    
+    shadow_violations_count = 0
+
+    # Loop through every rule in the ACL to compare it with subsequent rules
+    for i in range(len(structured_rules)):
+        top_rule = structured_rules[i]
+
+        # Compare the 'top_rule' with every rule located below it ('bottom_rule')
+        for j in range(i + 1, len(structured_rules)):
+            bottom_rule = structured_rules[j]
+
+            # Rule logic check only applies if both rules belong to the same ACL directional group (e.g., OUTBOUND)
+            if top_rule["acl_name"] != bottom_rule["acl_name"]:
+                continue
+
+            # --- CONDITION 1: Global Permit Shadowing ---
+            # If a top rule permits ALL traffic ('any any' for 'ip' or 'tcp/udp'),
+            # any rule below it attempting to permit or deny specific ports is completely hidden.
+            if top_rule["action"] == "permit" and top_rule["source"] == "any" and top_rule["destination"] == "any":
+                if top_rule["protocol"] == "ip" or top_rule["protocol"] == bottom_rule["protocol"]:
+                    print(f" LOGICAL ERROR (SHADOW RULE DETECTED):")
+                    print(f"  -> Top Rule (Line {top_rule['line_num']}): {top_rule['original_text']}")
+                    print(f"  -> Shadowed Rule (Line {bottom_rule['line_num']}): {bottom_rule['original_text']}")
+                    print(f"   Reason: Line {top_rule['line_num']} catches all traffic first. Line {bottom_rule['line_num']} will never execute!\n")
+                    shadow_violations_count += 1
+                    break # Stop checking this bottom rule to avoid duplicate alerts
+
+    return shadow_violations_count
 
 def audit_line_by_line(config_lines):
     """
@@ -41,7 +111,7 @@ def audit_line_by_line(config_lines):
             for port in BANNED_PORTS:
                 # RegEx pattern: search for the exact port number bounded by spaces or end of line
                 if re.search(rf"\beq {port}\b", clean_line):
-                    print(f"  [i] CRITICAL VIOLATION: Insecure Port {port} is enabled in this rule!")
+                    print(f"  ❌ CRITICAL VIOLATION: Insecure Port {port} is enabled in this rule!")
                     total_violations_found += 1
 
             # --- CHECK 2: Rule Hygiene (Metadata Check) ---
@@ -51,7 +121,7 @@ def audit_line_by_line(config_lines):
             has_expire = "expire" in clean_line
 
             if not (has_description and has_owner and has_expire):
-                print("  [i] HYGIENE ALERT: Rule is missing required metadata (description, owner, or expire).")
+                print("  [!] HYGIENE ALERT: Rule is missing required metadata (description, owner, or expire).")
                 total_violations_found += 1
 
             # --- CHECK 3: Overly Permissive Rules ("Any Any" Danger) ---
@@ -59,23 +129,25 @@ def audit_line_by_line(config_lines):
             if "INBOUND" in clean_line and "permit" in clean_line:
                 # Look for the dangerous keyword pattern 'any any' or 'any' followed by dangerous targets
                 if "any any" in clean_line:
-                    print("  [!] CRITICAL ALERT: INBOUND rule is too permissive ('any any' detected)!")
+                    print("  [i] CRITICAL ALERT: INBOUND rule is too permissive ('any any' detected)!")
                     total_violations_found += 1
 
             print("-" * 50)  # Visual separator for clean console logs
 
-    # --- FINAL SCORE REPORT ---
-    calculate_compliance_score(total_rules_checked, total_violations_found)
+    # Return the metrics so they can be combined with the shadow rule results
+    return total_rules_checked, total_violations_found
 
-def calculate_compliance_score(total_rules, total_violations):
+def calculate_compliance_score(total_rules, static_violations, shadow_violations):
     """
     Calculates and displays the compliance percentage of the firewall configuration.
     """
+    total_violations = static_violations + shadow_violations
     print("\n==================================================")
     print("                AUDIT SUMMARY REPORT              ")
     print("==================================================")
     print(f"Total Rules Audited: {total_rules}")
-    print(f"Total Policy Violations Detected: {total_violations}")
+    print(f"Static Policy Violations: {static_violations}")
+    print(f"Logical Shadow Violations: {shadow_violations}")
 
     if total_rules == 0:
         score = 100
@@ -89,31 +161,33 @@ def calculate_compliance_score(total_rules, total_violations):
     
     # Conditional feedback based on the security posture score
     if score == 100:
-        print("STATUS: SECURE  - Full adherence to the Golden Line.")
+        print("STATUS: SECURE [i] - Full adherence to the Golden Line.")
     elif score >= 80:
-        print("STATUS: WARNING  - Minor modifications required.")
+        print("STATUS: WARNING [!] - Minor modifications required.")
     else:
-        print("STATUS: CRITICAL ACTION REQUIRED  - Firewall is highly vulnerable!")
+        print("STATUS: CRITICAL ACTION REQUIRED [!] - Firewall is highly vulnerable!")
     print("==================================================")
 
 # This block ensures the script only runs if executed directly, not when imported
 if __name__ == "__main__":
     # --- DYNAMIC PATH RESOLUTION ---
-    # os.path.abspath(__file__) gets the exact location of this auditor.py file.
-    # os.path.dirname() extracts the folder where auditor.py lives (which is 'src').
     current_directory = os.path.dirname(os.path.abspath(__file__))
-    
-    # os.path.dirname() again moves one level up to the root folder of the project.
     project_root = os.path.dirname(current_directory)
-    
-    # Dynamic Path: Join the root folder with the 'data' directory and the filename.
-    # This prevents path breaks whether you run it from the root or from inside 'src'.
     target_config = os.path.join(project_root, "data", "mock_firewall_config.txt")
     
     try:
         # Step 1: Load the configuration data using our new dynamic path
         raw_config = load_configuration(target_config)
-        # Step 2: Run the automated auditing engine
-        audit_line_by_line(raw_config)
+        
+        # Step 2: Run the automated static auditing engine (Phase 2)
+        rules_count, static_errors = audit_line_by_line(raw_config)
+        
+        # Step 3: Run the logical shadow rule engine (Phase 3)
+        structured_acl = parse_acl_rules(raw_config)
+        shadow_errors = detect_shadow_rules(structured_acl)
+        
+        # Step 4: Calculate final score passing all gathered data
+        calculate_compliance_score(rules_count, static_errors, shadow_errors)
+        
     except FileNotFoundError:
         print(f"Error: The target file '{target_config}' was not found. Please check the path.")
