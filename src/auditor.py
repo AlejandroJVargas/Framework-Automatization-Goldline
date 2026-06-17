@@ -1,5 +1,6 @@
 import re  # Import the Regular Expressions library to search and match patterns in text
 import os  # Import the OS library to handle operating system paths dynamically
+import json  # Import JSON library to export data in a structured, standard format
 
 # Define the list of strictly banned ports based on our Phase 1 Golden Line Policy
 # Port 21: FTP, Port 23: Telnet, Port 80: HTTP, Port 445: SMB
@@ -111,7 +112,7 @@ def audit_line_by_line(config_lines):
             for port in BANNED_PORTS:
                 # RegEx pattern: search for the exact port number bounded by spaces or end of line
                 if re.search(rf"\beq {port}\b", clean_line):
-                    print(f"  ❌ CRITICAL VIOLATION: Insecure Port {port} is enabled in this rule!")
+                    print(f"  [!] CRITICAL VIOLATION: Insecure Port {port} is enabled in this rule!")
                     total_violations_found += 1
 
             # --- CHECK 2: Rule Hygiene (Metadata Check) ---
@@ -137,7 +138,7 @@ def audit_line_by_line(config_lines):
     # Return the metrics so they can be combined with the shadow rule results
     return total_rules_checked, total_violations_found
 
-def calculate_compliance_score(total_rules, static_violations, shadow_violations):
+def calculate_compliance_score(total_rules, static_violations, shadow_violations, project_root):
     """
     Calculates and displays the compliance percentage of the firewall configuration.
     """
@@ -159,14 +160,43 @@ def calculate_compliance_score(total_rules, static_violations, shadow_violations
 
     print(f"FINAL COMPLIANCE SCORE: {score:.2f}%")
     
-    # Conditional feedback based on the security posture score
+    # Determine the status string based on the score
     if score == 100:
-        print("STATUS: SECURE [i] - Full adherence to the Golden Line.")
+        status = "SECURE"
     elif score >= 80:
-        print("STATUS: WARNING [!] - Minor modifications required.")
+        status = "WARNING"
     else:
-        print("STATUS: CRITICAL ACTION REQUIRED [!] - Firewall is highly vulnerable!")
+        status = "CRITICAL"
+    print(f"STATUS: {status}")
     print("==================================================")
+
+    # --- STRUCTURED DATA EXPORT ---
+    # Create a dictionary containing all the summary metrics of the audit
+    report_data = {
+        "total_rules_audited": total_rules,
+        "static_violations_found": static_violations,
+        "shadow_violations_found": shadow_violations,
+        "total_violations": total_violations,
+        "compliance_score": round(score, 2),
+        "status": status
+    }
+
+    # Define the directory where reports will be saved
+    reports_dir = os.path.join(project_root, "reports")
+    
+    # Check if the 'reports' folder exists; if not, create it automatically
+    if not os.path.exists(reports_dir):
+        os.makedirs(reports_dir)
+
+    # Define the target file path for our JSON output
+    report_file_path = os.path.join(reports_dir, "audit_report.json")
+
+    # Open the file in write mode ('w') and dump the dictionary as a clean, formatted JSON
+    with open(report_file_path, 'w', encoding='utf-8') as json_file:
+        # json.dump converts our dictionary to a string; indent=4 makes it readable (pretty print)
+        json.dump(report_data, json_file, indent=4)
+    
+    print(f"\n[+] Professional JSON Report successfully exported to: {report_file_path}")
 
 # This block ensures the script only runs if executed directly, not when imported
 if __name__ == "__main__":
@@ -186,8 +216,8 @@ if __name__ == "__main__":
         structured_acl = parse_acl_rules(raw_config)
         shadow_errors = detect_shadow_rules(structured_acl)
         
-        # Step 4: Calculate final score passing all gathered data
-        calculate_compliance_score(rules_count, static_errors, shadow_errors)
+        # Step 4: Calculate final score passing all gathered data and the project root path
+        calculate_compliance_score(rules_count, static_errors, shadow_errors, project_root)
         
     except FileNotFoundError:
         print(f"Error: The target file '{target_config}' was not found. Please check the path.")

@@ -1,0 +1,8 @@
+{
+    "total_rules_audited": 9,
+    "static_violations_found": 7,
+    "shadow_violations_found": 3,
+    "total_violations": 10,
+    "compliance_score": 0,
+    "status": "CRITICAL"
+}
