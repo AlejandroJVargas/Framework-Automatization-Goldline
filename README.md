@@ -19,3 +19,12 @@ In production environments, manually auditing firewall rules is repetitive and p
 - **Networking:** Cisco ASA / IOS, Access Control Lists (ACLs), Security Zones, SSHv3.
 - **Cybersecurity Frameworks:** CIS Controls, NIST SP 800-41.
 - **Automation:** Netmiko, TextFSM, Regex.
+
+## 🔧 Installation & Execution
+
+1. **Clone the repository:**
+   ```bash
+   git clone [https://github.com/YOUR_USERNAME/YOUR_REPOSITORY_NAME.git](https://github.com/YOUR_USERNAME/YOUR_REPOSITORY_NAME.git)
+   cd YOUR_REPOSITORY_NAME
+   ```
+   pip install -r requirements.txt
